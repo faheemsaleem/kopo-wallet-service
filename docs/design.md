@@ -63,6 +63,8 @@ Per top-up, under `SELECT … FOR UPDATE` on the `topups` row:
 | succeeded       | ignore (duplicate)                        | flag for review | record + apply (wallet may go negative)        |
 | failed          | flag for review                           | ignore          | reject refund, flag for review                 |
 
+If a refund was parked and the charge then fails, the parked refund is rejected: there is nothing to take back.
+
 Refunds are deduplicated by the provider's `refundId`, independently of the event id. Refunds whose
 running total would exceed the charge are rejected.
 

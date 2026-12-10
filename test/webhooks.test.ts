@@ -210,6 +210,22 @@ describe('POST /webhooks/provider', () => {
     expect((await inbox())[0]).toMatchObject({ status: 'failed' });
   });
 
+  it('closes out an early refund when the charge then fails', async () => {
+    await createWallet(h, 'ada');
+    const topup = await createTopup(h, 'ada', 10_000);
+
+    await sendWebhook(h, events.refunded(topup.providerReference, 'rf_1', 3_000)).expect(200);
+    await sendWebhook(h, events.failed(topup.providerReference)).expect(200);
+    await h.processor.drain();
+
+    expect(await topupState(topup.id)).toMatchObject({
+      status: 'failed',
+      refundedMinor: 0,
+      pendingRefundMinor: 0,
+    });
+    expect(await balanceOf(h, 'ada')).toBe(0);
+  });
+
   it('marks a failed charge and ignores events for unknown references', async () => {
     await createWallet(h, 'ada');
     const topup = await createTopup(h, 'ada', 10_000);

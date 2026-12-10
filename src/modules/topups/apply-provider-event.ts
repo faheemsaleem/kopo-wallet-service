@@ -88,6 +88,12 @@ async function onFailed(tx: Tx, topup: Topup): Promise<EventOutcome> {
   if (topup.status === 'succeeded') return failed('charge.failed received for a succeeded top-up');
 
   await markFailed(tx, topup.id);
+
+  // A refund that arrived early for a charge that never went through has
+  // nothing to take back. Close it out instead of leaving it pending forever.
+  for (const refund of await listRefunds(tx, topup.id)) {
+    if (refund.status === 'pending') await markRefundRejected(tx, refund.id, 'top-up failed');
+  }
   return processed;
 }
 
