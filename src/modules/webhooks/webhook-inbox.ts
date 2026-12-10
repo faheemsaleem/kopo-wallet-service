@@ -10,7 +10,7 @@ export interface InboxEvent {
   attempts: number;
 }
 
-/** Returns false when the provider redelivered an event we already have. */
+// false = provider redelivered an event we already have
 export async function storeEvent(
   db: Db,
   event: { providerEventId: string; type: string; payload: unknown },
@@ -31,10 +31,7 @@ export async function listPendingIds(db: Db, limit: number): Promise<string[]> {
   return rows.map((r) => r.id);
 }
 
-/**
- * Claims one event for processing. SKIP LOCKED lets several workers drain the
- * inbox in parallel without picking up the same event.
- */
+// SKIP LOCKED so several workers can drain the inbox in parallel
 export async function claimEvent(tx: Tx, id: string): Promise<InboxEvent | null> {
   const { rows } = await tx.query<{
     id: string;
@@ -75,7 +72,7 @@ export async function completeEvent(
   );
 }
 
-/** Records a transient failure. After `maxAttempts` the event is parked as failed. */
+// transient error; after maxAttempts the event is parked as failed
 export async function recordAttemptFailure(
   db: Db,
   id: string,

@@ -30,20 +30,14 @@ export interface AmountMismatch {
 
 export interface ReconciliationResult {
   matched: number;
-  /** Provider settled it, we have no successful top-up. The user may be owed money. */
-  missingInOurs: Payment[];
-  /** We credited a wallet, the provider has no record. We may have credited money we never received. */
-  missingAtProvider: Payment[];
+  missingInOurs: Payment[]; // provider has it, we don't (user may be owed money)
+  missingAtProvider: Payment[]; // we credited it, provider has no record
   amountMismatches: AmountMismatch[];
-  /** The provider listed the same reference more than once. */
   duplicateProviderReferences: string[];
 }
 
-/**
- * Compares our successful top-ups with the provider's successful payments for
- * the same day, matched on our reference. Gross amounts are compared; refunds
- * are a separate flow and would be reconciled against a refunds report.
- */
+// Matches on our reference. Gross amounts only - refunds would be reconciled
+// against a separate refunds report.
 export function reconcile(ours: Payment[], providerReport: ProviderReport): ReconciliationResult {
   const theirs = providerReport.transactions.filter((t) => t.status === 'success');
 

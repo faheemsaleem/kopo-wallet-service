@@ -16,7 +16,7 @@ export interface IdempotentResult extends HttpResult {
 interface IdempotencyRequest {
   scope: string;
   key: string;
-  /** The validated request body; hashed to detect a key reused for a different request. */
+  // validated body, hashed to detect a key reused with a different request
   payload: unknown;
 }
 
@@ -40,27 +40,12 @@ export function sendIdempotent(res: Response, result: IdempotentResult): void {
 }
 
 /**
- * Runs `work` at most once per (scope, key) and stores its response.
+ * The key is claimed in the same transaction as the work. A concurrent request
+ * with the same key blocks on the unique index until we commit, then replays
+ * our stored response. If we roll back, the key is released.
  *
- * The key is claimed with an INSERT inside the same DB transaction as the work
- * itself. That gives us three properties without any polling:
- *
- * - A concurrent request with the same key blocks on the unique index until
- *   the first transaction commits, then reads and replays the stored response.
- *   This is how "same key while the first call is still running" returns the
- *   first response.
- * - If the first request crashes or hits an unexpected error, its transaction
- *   rolls back and the key is released, so a retry can try again. A key is
- *   never stuck "in progress".
- * - The response is committed atomically with the money movement, so we can
- *   never have moved money without a stored response, or the other way round.
- *
- * Expected business failures (AppError 4xx, e.g. INSUFFICIENT_FUNDS) are
- * stored and replayed like successes: retrying a declined transfer gives the
- * same answer. Any partial writes from `work` are discarded via a savepoint.
- *
- * This only works because `work` is pure database work. An operation that
- * calls an external API would need a persisted "in progress" record instead.
+ * 4xx AppErrors are stored and replayed too (a declined transfer stays
+ * declined). Only valid for pure DB work - no external calls inside `work`.
  */
 export async function runIdempotent(
   tx: Tx,
@@ -102,8 +87,7 @@ export async function runIdempotent(
     result = { status: err.status, body: err.toBody() };
   }
 
-  // Normalise through JSON so the first response and every replay are byte-identical
-  // (e.g. Date objects become the same ISO strings that come back out of jsonb).
+  // round-trip through JSON so the first response matches replays from jsonb exactly
   const body: unknown = JSON.parse(JSON.stringify(result.body));
   await tx.query(
     `UPDATE idempotency_keys
@@ -132,8 +116,7 @@ async function replay(
   const stored = rows[0];
 
   if (!stored || stored.response_status === null) {
-    // Can't happen while the claim and the response share a transaction, but
-    // fail safe rather than run the work twice.
+    // shouldn't happen (claim and response commit together), but never run work twice
     throw new AppError(
       409,
       'REQUEST_IN_PROGRESS',

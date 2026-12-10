@@ -20,19 +20,12 @@ export interface PostedTransaction {
 }
 
 export type FundsPolicy =
-  /** Lock the debited account and refuse to take it below zero. */
+  // lock the debited account and refuse to go below zero
   | 'require-funds'
-  /**
-   * No lock, no balance check. Used when the debited side is the provider
-   * settlement account, and for refunds: the provider has already pulled the
-   * money back, so we record what happened even if the wallet goes negative.
-   */
+  // settlement account debits, and refunds (provider already took the money back)
   | 'unchecked';
 
-/**
- * Balance as seen by the account holder: everything credited minus everything
- * debited. There is no stored balance column to drift out of sync.
- */
+// credits - debits, from the account holder's side. No stored balance column.
 export async function getBalance(q: Db | Tx, accountId: string): Promise<number> {
   const { rows } = await q.query<{ balance: string }>(
     `SELECT COALESCE(SUM(CASE WHEN credit_account_id = $1 THEN amount_minor ELSE -amount_minor END), 0) AS balance
@@ -44,24 +37,9 @@ export async function getBalance(q: Db | Tx, accountId: string): Promise<number>
 }
 
 /**
- * Writes one balanced ledger transaction. Must run inside a DB transaction.
- *
- * Overdraft protection: with 'require-funds' we take a row lock on the debited
- * account before reading its balance. Every debit that needs a balance check
- * goes through here, so two such debits on the same wallet are serialised and
- * the second one reads a balance that already includes the first. Under READ
- * COMMITTED each statement takes a fresh snapshot, so the SUM after the lock
- * sees whatever the previous lock holder committed.
- *
- * Only the debited side is locked. Credits can't make a balance go negative,
- * and locking one row per transaction means two opposite transfers (A->B and
- * B->A) can't deadlock.
- *
- * The lock is FOR NO KEY UPDATE, not FOR UPDATE. Inserting a ledger entry runs
- * FK checks that take FOR KEY SHARE on both accounts; FOR UPDATE conflicts
- * with that, so A->B and B->A would each wait on the other's credit-side FK
- * check and deadlock. NO KEY UPDATE still blocks other debits on the account
- * but lets FK checks through.
+ * Must run inside a transaction. With 'require-funds' the debited account row is
+ * locked before the balance is read, so concurrent debits on one wallet run one
+ * at a time and the second sees the first's entry. See docs/design.md.
  */
 export async function post(
   tx: Tx,
@@ -69,6 +47,8 @@ export async function post(
   policy: FundsPolicy,
 ): Promise<PostedTransaction> {
   if (policy === 'require-funds') {
+    // NO KEY UPDATE, not FOR UPDATE: the FK checks on the entry insert take KEY SHARE
+    // on the credited account, and FOR UPDATE would deadlock A->B against B->A.
     await tx.query('SELECT 1 FROM accounts WHERE id = $1 FOR NO KEY UPDATE', [
       posting.debitAccountId,
     ]);

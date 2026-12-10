@@ -41,9 +41,9 @@ therefore sits negative, mirroring the money the provider holds for us.
 
 ```
 T1: BEGIN; INSERT idem(k1)                     T2: BEGIN; INSERT idem(k2)
-T1: SELECT … FROM accounts WHERE id=A FOR NO KEY UPDATE   -- gets lock
-                                               T2: SELECT … WHERE id=A FOR NO KEY UPDATE   -- waits
-T1: SUM(A) = 100 ≥ 60 → INSERT entry; COMMIT
+T1: SELECT ... FROM accounts WHERE id=A FOR NO KEY UPDATE   -- gets lock
+                                               T2: SELECT ... WHERE id=A FOR NO KEY UPDATE   -- waits
+T1: SUM(A) = 100 >= 60 -> INSERT entry; COMMIT
                                                T2: lock granted; SUM(A) = 40 (new snapshot) < 60
                                                T2: INSERT idem response 422; COMMIT
 ```
@@ -55,11 +55,11 @@ check (see below). If one races a transfer, the outcome equals running them one 
 
 ## Webhook state machine
 
-Per top-up, under `SELECT … FOR UPDATE` on the `topups` row:
+Per top-up, under `SELECT ... FOR UPDATE` on the `topups` row:
 
 | Current \ event | `charge.succeeded`                        | `charge.failed` | `charge.refunded`                              |
 | --------------- | ----------------------------------------- | --------------- | ---------------------------------------------- |
-| pending         | credit, → succeeded, apply parked refunds | → failed        | park refund (pending)                          |
+| pending         | credit, -> succeeded, apply parked refunds | -> failed        | park refund (pending)                          |
 | succeeded       | ignore (duplicate)                        | flag for review | record + apply (wallet may go negative)        |
 | failed          | flag for review                           | ignore          | reject refund, flag for review                 |
 
@@ -78,7 +78,7 @@ Options considered:
 
 1. **Reject or cap the refund.** The ledger would then disagree with the provider, and we'd hide a
    real loss.
-2. **Take what's available and write off the rest.** It keeps the wallet ≥ 0, but turns a
+2. **Take what's available and write off the rest.** It keeps the wallet >= 0, but turns a
    recoverable debt into a loss immediately, and gives up the claim on the user.
 3. **Post it in full and let the wallet go negative (chosen).** The books match reality, the debt
    is visible (`in_debt`), outgoing transfers are blocked by the ordinary funds check, and future

@@ -11,15 +11,11 @@ interface WebhookDeps {
   onEventStored: () => void;
 }
 
-/**
- * Verify, store, acknowledge. Nothing slow happens before the 200: one HMAC
- * and one INSERT. Processing is done by WebhookProcessor.
- */
+// Only HMAC + one insert before the 200. WebhookProcessor does the actual work.
 export function webhooksRouter({ db, secret, onEventStored }: WebhookDeps): Router {
   const router = Router();
 
-  // The signature covers the exact bytes sent, so we must see the raw body
-  // before any JSON parsing or re-serialising touches it.
+  // raw body: the HMAC is over the exact bytes the provider sent
   router.post('/provider', express.raw({ type: '*/*', limit: '64kb' }), async (req, res) => {
     const rawBody: Buffer = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
 
@@ -46,7 +42,7 @@ export function webhooksRouter({ db, secret, onEventStored }: WebhookDeps): Rout
     });
     if (stored) onEventStored();
 
-    // Duplicates also get a 200, otherwise the provider keeps retrying them.
+    // 200 for duplicates too, otherwise the provider keeps retrying
     res.status(200).json({ received: true, duplicate: !stored });
   });
 

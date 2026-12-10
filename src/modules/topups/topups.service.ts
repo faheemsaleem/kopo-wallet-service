@@ -17,11 +17,8 @@ export interface CreateTopupInput {
   currency: Currency;
 }
 
-/**
- * Creates the pending top-up. In production this is where we would ask the
- * provider to initialise a checkout for `providerReference` (after commit, with
- * its own retry), and return the checkout URL to the app.
- */
+// In production this would also call the provider to initialise a checkout
+// (after commit) and return the checkout URL.
 export async function createTopup(tx: Tx, input: CreateTopupInput) {
   const wallet = await getWallet(tx, input.userId);
   if (wallet.currency !== input.currency) {

@@ -13,13 +13,8 @@ import {
 const BATCH_SIZE = 100;
 const MAX_ATTEMPTS = 5;
 
-/**
- * Works through the webhook inbox. The HTTP handler only stores events, so the
- * provider gets its 200 straight away; this does the real work afterwards.
- *
- * It is nudged right after an event is stored and also polls on an interval,
- * which picks up anything left behind by a crash or a transient failure.
- */
+// Drains the webhook inbox. Kicked after each stored event, plus a poll to pick
+// up anything left over after a crash or transient error.
 export class WebhookProcessor {
   private draining: Promise<number> | null = null;
   private rerun = false;
@@ -39,12 +34,10 @@ export class WebhookProcessor {
     await this.draining;
   }
 
-  /** Fire-and-forget: drain soon, coalescing bursts into one run. */
   kick(): void {
     void this.drain().catch((err) => logger.error({ err }, 'webhook drain failed'));
   }
 
-  /** Processes everything currently in the inbox. Resolves with the number of events handled. */
   drain(): Promise<number> {
     if (this.draining) {
       this.rerun = true;
@@ -69,8 +62,7 @@ export class WebhookProcessor {
 
   private async drainOnce(): Promise<number> {
     let handled = 0;
-    // Each pass tries every pending event at most once, so one poison event
-    // can't spin; it gets retried on the next poll.
+    // each event is tried at most once per pass so a bad one can't spin
     for (;;) {
       const ids = await listPendingIds(this.db, BATCH_SIZE);
       let progressed = 0;

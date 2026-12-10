@@ -4,11 +4,8 @@ import { reconcile, type ProviderReport, type ReconciliationResult } from './rec
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-/**
- * Reconciles one UTC day. "Our" side is top-ups that succeeded with a provider
- * payment time inside that day, which is the same clock the provider's report
- * uses, so late webhooks don't push a payment into the wrong day.
- */
+// UTC day, by the provider's paid_at (not webhook arrival time) so a late
+// webhook doesn't move a payment into the next day.
 export async function reconcileDay(
   db: Db,
   report: ProviderReport,

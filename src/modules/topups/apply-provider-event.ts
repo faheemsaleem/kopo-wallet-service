@@ -14,25 +14,15 @@ import {
 
 export type EventOutcome =
   | { status: 'processed' }
-  /** Nothing to do (duplicate, unknown reference...). Safe to drop. */
-  | { status: 'ignored'; reason: string }
-  /** Contradicts what we know. Retrying won't help; a human needs to look. */
-  | { status: 'failed'; reason: string };
+  | { status: 'ignored'; reason: string } // duplicate, unknown reference, etc.
+  | { status: 'failed'; reason: string }; // contradicts our state, needs a human
 
 const processed: EventOutcome = { status: 'processed' };
 const ignored = (reason: string): EventOutcome => ({ status: 'ignored', reason });
 const failed = (reason: string): EventOutcome => ({ status: 'failed', reason });
 
-/**
- * Applies one provider event to its top-up. Runs inside the caller's
- * transaction with the top-up row locked, so events for the same payment are
- * applied strictly one after another, whatever order they arrive in.
- *
- * Credit-exactly-once is enforced three times over:
- *   1. the webhook inbox drops redelivered event ids;
- *   2. the pending -> succeeded transition happens under the row lock;
- *   3. ledger_transactions has UNIQUE (kind, reference), keyed on the top-up id.
- */
+// Top-up row is locked for the whole transaction, so events for one payment are
+// applied one at a time regardless of arrival order. State table in docs/design.md.
 export async function applyProviderEvent(tx: Tx, event: ProviderEvent): Promise<EventOutcome> {
   const topup = await lockTopupByReference(tx, event.data.reference);
   if (!topup) return ignored(`no top-up with reference ${event.data.reference}`);
@@ -56,8 +46,7 @@ async function onSucceeded(
   if (topup.status === 'failed') return failed('charge.succeeded received for a failed top-up');
 
   if (event.data.currency !== topup.currency || event.data.amountMinor !== topup.amountMinor) {
-    // Never credit an amount we didn't ask for. Leave it pending and let
-    // reconciliation and ops sort it out.
+    // don't credit an amount we didn't ask for; leave it pending for ops
     return failed(
       `provider charged ${event.data.amountMinor} ${event.data.currency}, ` +
         `expected ${topup.amountMinor} ${topup.currency}`,
@@ -78,7 +67,7 @@ async function onSucceeded(
     'unchecked',
   );
 
-  // Refunds that arrived before this event were parked; apply them now.
+  // apply any refunds that arrived before this event
   await applyPendingRefunds(tx, { ...topup, status: 'succeeded' });
   return processed;
 }
@@ -89,8 +78,7 @@ async function onFailed(tx: Tx, topup: Topup): Promise<EventOutcome> {
 
   await markFailed(tx, topup.id);
 
-  // A refund that arrived early for a charge that never went through has
-  // nothing to take back. Close it out instead of leaving it pending forever.
+  // early refunds for a charge that never went through: nothing to take back
   for (const refund of await listRefunds(tx, topup.id)) {
     if (refund.status === 'pending') await markRefundRejected(tx, refund.id, 'top-up failed');
   }
@@ -115,8 +103,7 @@ async function onRefunded(
 
   switch (topup.status) {
     case 'pending':
-      // Out of order: the refund beat the success event. Keep it until the
-      // charge is confirmed; onSucceeded applies it.
+      // refund arrived before the success event - onSucceeded applies it later
       return processed;
     case 'failed':
       await markRefundRejected(tx, refund.id, 'top-up failed');
@@ -127,15 +114,9 @@ async function onRefunded(
   }
 }
 
-/**
- * Posts every pending refund for a succeeded top-up, oldest first.
- *
- * The wallet is debited even if the user has already spent the money and the
- * balance goes negative. The provider has already pulled the funds back, so
- * the ledger has to show it; hiding it would leave the books wrong. A negative
- * balance is a debt: the transfer balance check blocks outgoing payments, and
- * the next top-up pays it off first, simply because the balance is a sum.
- */
+// Debits the wallet even if the money was already spent - the provider has
+// taken it back, so the ledger has to show it. Negative balance = debt, which
+// blocks transfers until a top-up covers it.
 async function applyPendingRefunds(tx: Tx, topup: Topup): Promise<void> {
   const refunds = await listRefunds(tx, topup.id);
   let refunded = refunds
